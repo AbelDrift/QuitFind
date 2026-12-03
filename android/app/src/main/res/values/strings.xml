@@ -478,6 +478,12 @@
     <string name="qf_battery">battery %1$d%%</string>
     <string name="qf_key_rejected">key rejected: link the device again on the web page</string>
     <string name="qf_error">Could not load: %1$s</string>
+    <string name="qf_this_phone_title">Make this phone findable</string>
+    <string name="qf_this_phone_explain">Choose which device from your register this phone is. QuitFind takes it over with the stored key, without a password. Afterwards you can remove the separate FMD app.</string>
+    <string name="qf_this_phone_is">This is %1$s</string>
+    <string name="qf_this_phone_new">New device account</string>
+    <string name="qf_this_phone_busy">Taking over…</string>
+    <string name="qf_this_phone_active">This phone is findable as %1$s.</string>
     <string name="qf_scan_tags">Search for my tags with this phone</string>
     <string name="qf_scan_hint">Every 15 minutes, 10 seconds of Bluetooth. In the background this needs location access set to \'Allow all the time\'.</string>
 </resources>

@@ -68,6 +68,40 @@ class QfMapViewModel(app: Application) : AndroidViewModel(app) {
         if (store.get() != null) refresh()
     }
 
+    /** The device account the FMD part of this app uses (see QfThisPhone). */
+    data class Phone(val account: String?, val busy: Boolean = false, val error: String? = null, val justTakenOver: Boolean = false)
+
+    private val _phone = MutableStateFlow(Phone(QfThisPhone.current(app)))
+    val phone: StateFlow<Phone> = _phone
+
+    /** This phone is register device [d] (taken over with its K_pwk), or a new one when null. */
+    fun useForThisPhone(d: QfDevice?) {
+        val o = store.get() ?: return
+        _phone.value = Phone(null, busy = true)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    mutex.withLock {
+                        val api = QfApi(o.server)
+                        val device = d ?: try {
+                            QfThisPhone.addNew(owner ?: QfAuth.loginWithPwk(api, o.username, QfApi.b64d(o.pwk64)).also { owner = it }, android.os.Build.MODEL)
+                        } catch (e: QfApi.HttpError) {
+                            if (e.status != 401) throw e // owner token gone: log in once more
+                            QfThisPhone.addNew(QfAuth.loginWithPwk(api, o.username, QfApi.b64d(o.pwk64)).also { owner = it }, android.os.Build.MODEL)
+                        }
+                        QfThisPhone.takeOver(getApplication(), o.server, device.username, QfApi.b64d(device.pwk64))
+                        device.username
+                    }
+                }
+            }
+            _phone.value = result.fold(
+                onSuccess = { Phone(it, justTakenOver = true) },
+                onFailure = { Phone(null, error = it.message ?: it.toString()) },
+            )
+            if (d == null) refresh() // the new device appears in the list
+        }
+    }
+
     fun link(server: String, username: String, password: String) {
         _ui.value = QfUi.Busy(true)
         viewModelScope.launch {

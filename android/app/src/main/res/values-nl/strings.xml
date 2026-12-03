@@ -368,6 +368,12 @@
     <string name="qf_battery">batterij %1$d%%</string>
     <string name="qf_key_rejected">sleutel geweigerd: koppel het apparaat opnieuw op de webpagina</string>
     <string name="qf_error">Laden mislukt: %1$s</string>
+    <string name="qf_this_phone_title">Deze telefoon vindbaar maken</string>
+    <string name="qf_this_phone_explain">Kies welk apparaat uit je register deze telefoon is. QuitFind neemt het over met de opgeslagen sleutel, zonder wachtwoord. Daarna kun je de losse FMD-app verwijderen.</string>
+    <string name="qf_this_phone_is">Dit is %1$s</string>
+    <string name="qf_this_phone_new">Nieuw apparaat-account</string>
+    <string name="qf_this_phone_busy">Bezig met overnemen…</string>
+    <string name="qf_this_phone_active">Deze telefoon is vindbaar als %1$s.</string>
     <string name="qf_scan_tags">Mijn tags zoeken met deze telefoon</string>
     <string name="qf_scan_hint">Elke 15 minuten 10 seconden Bluetooth. Op de achtergrond werkt dit alleen met locatietoegang \'Altijd toestaan\'.</string>
 </resources>

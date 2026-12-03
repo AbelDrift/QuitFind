@@ -90,7 +90,44 @@ fun QfMapScreen(vm: QfMapViewModel = viewModel()) {
             CircularProgressIndicator()
             if (s.linking) Text(stringResource(R.string.qf_linking), Modifier.padding(16.dp))
         }
-        is QfUi.Ready -> DevicesView(s, vm::refresh, vm::unlink)
+        is QfUi.Ready -> DevicesView(s, vm::refresh, vm::unlink) {
+            val phone by vm.phone.collectAsStateWithLifecycle()
+            ThisPhone(phone, s.devices.map { it.device }, vm::useForThisPhone)
+        }
+    }
+}
+
+/** Which register device this phone is: the FMD part of the app takes it over without a password. */
+@Composable
+private fun ThisPhone(phone: QfMapViewModel.Phone, devices: List<QfDevice>, onUse: (QfDevice?) -> Unit) {
+    val ctx = LocalContext.current
+    val mine = devices.firstOrNull { it.username == phone.account }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        when {
+            mine != null -> Text(stringResource(R.string.qf_this_phone_active, mine.name), style = MaterialTheme.typography.bodySmall)
+            phone.busy -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.padding(end = 8.dp))
+                Text(stringResource(R.string.qf_this_phone_busy))
+            }
+            phone.account == null -> {
+                Text(stringResource(R.string.qf_this_phone_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.qf_this_phone_explain), style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    devices.filter { it.type == "phone" || it.type == "tablet" }.forEach { d ->
+                        Button(onClick = { onUse(d) }) { Text(stringResource(R.string.qf_this_phone_is, d.name)) }
+                    }
+                    TextButton(onClick = { onUse(null) }) { Text(stringResource(R.string.qf_this_phone_new)) }
+                }
+            }
+        }
+        phone.error?.let { Text(stringResource(R.string.qf_error, it), color = MaterialTheme.colorScheme.error) }
+    }
+    // FMD's own server screen finishes the set-up (UnifiedPush), as after a login in FMD itself
+    androidx.compose.runtime.LaunchedEffect(phone.justTakenOver) {
+        if (phone.justTakenOver) ctx.startActivity(
+            android.content.Intent(ctx, de.nulide.findmydevice.ui.settings.FMDServerActivity::class.java)
+                .putExtra(de.nulide.findmydevice.ui.settings.FMDServerActivity.EXTRA_NEW_ACCOUNT, true)
+        )
     }
 }
 
@@ -116,7 +153,7 @@ private fun LinkForm(error: String?, onLink: (String, String, String) -> Unit) {
 }
 
 @Composable
-private fun DevicesView(s: QfUi.Ready, onRefresh: () -> Unit, onUnlink: () -> Unit) {
+private fun DevicesView(s: QfUi.Ready, onRefresh: () -> Unit, onUnlink: () -> Unit, thisPhone: @Composable () -> Unit) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val names = remember(s.devices) { s.devices.associate { it.device.username to it.device.name } }
     Column(Modifier.fillMaxSize()) {
@@ -127,6 +164,7 @@ private fun DevicesView(s: QfUi.Ready, onRefresh: () -> Unit, onUnlink: () -> Un
             TextButton(onClick = onUnlink) { Text(stringResource(R.string.qf_unlink)) }
         }
         if (s.error != null) Text(stringResource(R.string.qf_error, s.error), Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
+        thisPhone()
         if (s.devices.any { it.device.type == "tag" }) TagScanSwitch()
         if (s.devices.isEmpty()) Text(stringResource(R.string.qf_no_devices), Modifier.padding(16.dp))
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
