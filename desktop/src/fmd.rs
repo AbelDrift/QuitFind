@@ -242,28 +242,44 @@ pub struct PcAccount {
 
 /// Make this pc a device of the owner: a new machine account with a random name and password,
 /// plus an entry (type "pc") in the owner's register. Uses the registration token that the web page
-/// keeps in the register settings.
+/// keeps in the register settings. When this pc is in the register already (linked again, or the box
+/// was ticked twice) it gets that account back instead of a duplicate.
 pub fn add_this_pc(cfg: &QfConfig, name: &str) -> Result<PcAccount, Error> {
     let c = Client::new(&cfg.server)?;
     let owner = c.login_pwk(&cfg.user, &B64.decode(&cfg.pwk64).map_err(|e| err(e.to_string()))?)?;
     let kek = hkdf32(&owner.master, "quitfind_v1_kek_device", &owner.user);
-    let token = c
+    let items: Vec<Value> = c
         .items(&owner, "device")?
         .into_iter()
         .filter_map(|(id, ms, b)| open_item(&kek, "device", &owner.user, &id, ms, &b))
         .filter_map(|p| serde_json::from_slice::<Value>(&p).ok())
+        .collect();
+    let machine = machine_tag();
+    let known = items.iter().find(|v| !machine.is_empty() && v["type"] == "pc" && v["machine"] == machine.as_str());
+    if let Some((user, pwk64)) = known.and_then(|v| Some((v["username"].as_str()?, v["pwk64"].as_str()?))) {
+        return Ok(PcAccount { user: user.into(), pwk64: pwk64.into(), on: true, ask: true });
+    }
+    let token = items
+        .iter()
         .find(|v| v["kind"] == "settings")
         .and_then(|v| v["registrationToken"].as_str().map(str::to_string))
         .unwrap_or_default();
     let user = format!("pc-{}", hex::encode(random::<8>()));
     let (pwk, token_pc) = c.register(&user, &B64.encode(random::<24>()), &token)?;
     let ms = now_ms();
-    let entry = json!({"v": 1, "kind": "device", "username": user, "server": "", "pwk64": B64.encode(&pwk), "name": name, "type": "pc", "addedAt": ms});
+    let entry = json!({"v": 1, "kind": "device", "username": user, "server": "", "pwk64": B64.encode(&pwk), "name": name, "type": "pc", "machine": machine, "addedAt": ms});
     if let Err(e) = c.post_items(&owner, "device", vec![seal_item(&kek, "device", &owner.user, entry.to_string().as_bytes(), ms)]) {
         let _ = c.delete("/account", &token_pc); // no orphan account without a register entry
         return Err(e);
     }
     Ok(PcAccount { user, pwk64: B64.encode(&pwk), on: true, ask: true })
+}
+
+/// Recognises this pc in the register (a hash of /etc/machine-id, so the id itself never leaves it).
+fn machine_tag() -> String {
+    std::fs::read_to_string("/etc/machine-id")
+        .map(|m| hex::encode(&Sha256::digest(format!("quitfind-pc:{}", m.trim()))[..8]))
+        .unwrap_or_default()
 }
 
 /// The agent of this pc. Keeps one session and logs in again only after a 401, so polling every
@@ -488,6 +504,9 @@ mod tests {
         assert_eq!((name.as_str(), pwk64.as_str()), (cfg.user.as_str(), cfg.pwk64.as_str()));
         let pc = add_this_pc(&cfg, "Test-pc").expect("add this pc");
         println!("QF_PC_USER={}", pc.user); // for clean-up by the Node driver
+        // linked again or ticked twice: the same account comes back, no duplicate
+        let again = add_this_pc(&cfg, "Test-pc").expect("add this pc again");
+        assert_eq!((again.user.as_str(), again.pwk64.as_str()), (pc.user.as_str(), pc.pwk64.as_str()));
         // what the web page does: log in to the device with the register's K_pwk and post a command
         let c = Client::new(&cfg.server).unwrap();
         let s = c.login_pwk(&pc.user, &B64.decode(&pc.pwk64).unwrap()).unwrap();
@@ -498,6 +517,7 @@ mod tests {
         assert!(agent.take_commands().unwrap().is_empty(), "a command is handled once");
         agent.send_fix(52.09, 5.12, 40.0, "wifi").unwrap();
         let devs = sync(&cfg.server, &cfg.user, &cfg.pwk64, &mut HashSet::new()).expect("sync");
+        assert_eq!(devs.iter().filter(|d| d.kind == "pc").count(), 1, "one register entry for this pc");
         let d = devs.iter().find(|d| d.username == pc.user).expect("pc in the register");
         assert_eq!((d.name.as_str(), d.kind.as_str(), d.fixes.len(), d.fixes[0].provider.as_str()), ("Test-pc", "pc", 1, "wifi"));
     }
