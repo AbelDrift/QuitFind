@@ -283,7 +283,7 @@ export const OwnerDashboard = () => {
 
           {sel && sel.type !== 'tag' && (
             <div className="flex flex-col gap-4">
-              {pushUrl === '' && (
+              {pushUrl === '' && sel.type !== 'pc' && (
                 <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-4 dark:border-yellow-900/50 dark:bg-yellow-900/20">
                   <p className="text-sm text-yellow-800 dark:text-yellow-200">
                     {t('location.no_push_url')}
@@ -293,6 +293,7 @@ export const OwnerDashboard = () => {
               <DeviceCommands
                 key={sel.username}
                 api={deviceApi(sel)}
+                onlyLocate={sel.type === 'pc'}
                 onViewPhotos={() => setPhotosOpen(true)}
                 onLocateCommand={() => setLastLocate(Date.now())}
               />

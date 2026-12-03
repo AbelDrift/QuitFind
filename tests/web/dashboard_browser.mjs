@@ -3,9 +3,10 @@
 // that serves server/web/dist through the test container and starts headless Firefox (WebDriver BiDi,
 // no npm packages; like AlphaMaker/tests/web/browser_smoke.mjs). The UI language is Dutch (nl).
 // 1. Node creates an owner (+ settings item), a phone, a laptop and a tag with locations.
-// 2. Firefox logs in as the owner: the list shows the 3 names and the map 3 markers; the tag says
-//    "gezien door Fairphone"; track + period filter; a command to the phone (checked with the phone's
-//    keys); add a tag, edit and remove a device (checked in the register with Node).
+// 2. Firefox logs in as the owner (name typed in capitals): the list shows the 3 names and the map 3
+//    markers; the tag says "gezien door Fairphone"; track + period filter; a command to the phone
+//    (checked with the phone's keys); add a tag, edit and remove a device (checked in the register
+//    with Node); a pc shows only the locate commands.
 // 3. A new owner account is created on the login page; Node logs in to it with the password.
 // 4. A normal device account still gets the single-device view.
 // All accounts are deleted at the end. Usage: node tests/web/dashboard_browser.mjs [baseUrl]
@@ -98,8 +99,8 @@ try {
   ]);
   console.log('ok  testgegevens: eigenaar met telefoon, laptop en tag (met locaties)');
 
-  // 2. the dashboard of the owner
-  await login(owner.username, ownerPw);
+  // 2. the dashboard of the owner, its name typed in capitals: opens the lowercase account ("Quit" -> quit)
+  await login(owner.username.toUpperCase(), ownerPw);
   await waitFor('3 apparaten in de lijst', `$$('#device-list li').length === 3`);
   const names = JSON.parse(await run(`return JSON.stringify($$('#device-list li .truncate').map((e) => e.textContent).sort());`));
   assert.deepEqual(names, ['Fairphone', 'Sleutels', 'Werklaptop']);
@@ -162,6 +163,10 @@ try {
   assert.equal(lap[0].type, 'pc');
   assert.equal(lap[0].pwk64, b64(laptop.pwk));
   console.log('ok  bewerkt: één item met nieuwe naam en soort');
+  // the laptop is a pc now: its agent answers locate only, so the other commands are hidden
+  await waitFor('pc: alleen lokaliseren', `$$('button').some((b) => b.textContent.includes(${J(LOCATE_ALL)}))
+    && !$$('button').some((b) => /Bellen|Vergrendelen/.test(b.textContent))`);
+  console.log('ok  pc: alleen de lokaliseer-opdrachten (geen bellen of vergrendelen)');
 
   await run(`device(${J(rugzak.username)}).querySelector('button').click();`);
   await waitFor('rugzak geselecteerd', `$('h2')?.textContent === 'Rugzak'`);

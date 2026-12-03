@@ -82,11 +82,17 @@ interface ActionGroupData {
 
 interface DeviceCommandsProps extends DevicePanelProps {
   api: BaseApiService;
+  onlyLocate?: boolean; // QuitFind: the pc agent answers locate commands only
 }
 
 // QuitFind: the command groups on their own, so that the owner dashboard can use them with the
 // session of one of its devices
-export const DeviceCommands = ({ api, onLocateCommand, onViewPhotos }: DeviceCommandsProps) => {
+export const DeviceCommands = ({
+  api,
+  onLocateCommand,
+  onViewPhotos,
+  onlyLocate,
+}: DeviceCommandsProps) => {
   const { t: tCommands } = useTranslation('commands');
   const { t: tDashboard } = useTranslation('dashboard');
   const [loading, setLoading] = useState(false);
@@ -311,7 +317,7 @@ export const DeviceCommands = ({ api, onLocateCommand, onViewPhotos }: DeviceCom
     actions: actionsDnd,
   };
 
-  const actionGroups: Array<ActionGroupData> = [
+  const allGroups: Array<ActionGroupData> = [
     groupLocation,
     groupGeneral,
     groupPictures,
@@ -320,6 +326,7 @@ export const DeviceCommands = ({ api, onLocateCommand, onViewPhotos }: DeviceCom
     groupRinger,
     groupDnd,
   ];
+  const actionGroups = onlyLocate ? [groupLocation] : allGroups;
 
   return (
     <>
