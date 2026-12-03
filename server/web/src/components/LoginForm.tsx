@@ -136,7 +136,7 @@ export const LoginForm = () => {
 
       <div className="flex flex-1 flex-col items-center justify-center py-8">
         <div className="dark:border-fmd-dark-border dark:bg-fmd-dark w-full max-w-md rounded-lg border border-gray-200 bg-white p-8 shadow-sm">
-          <h1 className="text-fmd-green mb-6 text-center text-2xl font-bold">FMD Server</h1>
+          <h1 className="text-fmd-green mb-6 text-center text-2xl font-bold">QuitFind</h1>
 
           <p className="mb-2 text-center text-sm text-gray-700 dark:text-gray-300">
             {t('subtitle')}
