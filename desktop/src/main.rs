@@ -1,9 +1,11 @@
 //! QuitFind desktop: a Google-free device finder for Linux desktops (formerly Open Find).
 //! Bluetooth tags, beacons and Apple/Android devices are found by this computer's Bluetooth;
 //! phones and laptops report their own location over the local network.
+mod agent;
 mod bt;
 mod core;
 mod fmd;
+mod plek;
 mod server;
 
 use crate::core::Core;
@@ -453,6 +455,27 @@ impl App {
             if let Some(c) = self.core.store.quitfind.clone() {
                 ui.label(format!("Linked as {} on {}", c.user, c.server));
                 ui.label(RichText::new(&self.core.qf_status).color(GREY).size(12.0));
+                ui.separator();
+                let mut on = c.pc.as_ref().is_some_and(|p| p.on);
+                let findable = egui::Checkbox::new(&mut on, agent::tr("Deze pc vindbaar maken", "Make this pc findable"));
+                if ui.add_enabled(!self.core.qf_busy, findable).changed() {
+                    self.core.qf_pc_on(on);
+                }
+                if let Some(mut pc) = c.pc.filter(|p| p.on) {
+                    if ui.checkbox(&mut pc.ask, agent::tr("Eerst hier om toestemming vragen", "Ask here first")).changed() {
+                        if let Some(q) = self.core.store.quitfind.as_mut() {
+                            q.pc = Some(pc.clone());
+                        }
+                        self.core.save();
+                    }
+                    let hint = if pc.ask {
+                        agent::tr("Vraag je de locatie op via QuitFind, dan verschijnt hier een melding: Toestaan of Weigeren.", "When you locate this pc via QuitFind, a notification asks here: Allow or Deny.")
+                    } else {
+                        agent::tr("Locatie wordt zonder vragen gedeeld (handig bij diefstal).", "The location is shared without asking (useful after theft).")
+                    };
+                    ui.label(RichText::new(hint).color(GREY).size(12.0));
+                }
+                ui.separator();
                 if ui.button("Unlink").clicked() {
                     self.core.qf_unlink();
                 }
@@ -844,6 +867,9 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    if args.iter().any(|a| a == "--agent") {
+        agent::run(); // this pc as a findable QuitFind device, no window (systemd user service)
+    }
     if args.iter().any(|a| a == "--server") {
         // No window: Bluetooth, phone reports and the web page only (for a home server).
         let mut core = Core::new(Arc::new(|| {}));

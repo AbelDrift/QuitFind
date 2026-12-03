@@ -53,6 +53,32 @@ fn open_item(kek: &[u8], typ: &str, user: &str, id: &[u8], ms: u64, blob: &[u8])
     open(&dek, &[b"fmd_v2_data_".as_slice(), &s].concat(), &blob[60..])
 }
 
+fn random<const N: usize>() -> [u8; N] {
+    use aes_gcm::aead::rand_core::RngCore;
+    let mut b = [0u8; N];
+    aes_gcm::aead::OsRng.fill_bytes(&mut b);
+    b
+}
+
+/// The inverse of `open`: IV(12) || ciphertext || tag(16).
+fn seal(key: &[u8], aad: &[u8], pt: &[u8]) -> Vec<u8> {
+    let iv = random::<12>();
+    let ct = Aes256Gcm::new_from_slice(key).expect("32-byte key").encrypt(Nonce::from_slice(&iv), Payload { msg: pt, aad }).expect("AES-GCM");
+    [iv.as_slice(), &ct].concat()
+}
+
+/// The inverse of `open_item`, as the JSON item for POST /data/{typ}.
+fn seal_item(kek: &[u8], typ: &str, user: &str, pt: &[u8], ms: u64) -> Value {
+    let (id, dek) = (random::<16>(), random::<32>());
+    let s = [typ.as_bytes(), &hu(user), &id, &ms.to_be_bytes()].concat();
+    let blob = [seal(kek, &[b"fmd_v2_dek_".as_slice(), &s].concat(), &dek), seal(&dek, &[b"fmd_v2_data_".as_slice(), &s].concat(), pt)].concat();
+    json!({"clientItemIdHex": hex::encode(id), "unixMillis": ms, "ciphertext64": B64.encode(blob)})
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
 #[derive(Debug)]
 pub struct Error {
     pub status: u16, // 0 = network or format
@@ -122,6 +148,33 @@ impl Client {
         Ok(Session { user: user.into(), token, master })
     }
 
+    fn delete(&self, path: &str, token: &str) -> Result<(), Error> {
+        let r = self.http.delete(self.base.clone() + path).bearer_auth(token).send().map_err(|e| err(e.to_string()))?;
+        let status = r.status().as_u16();
+        if (200..300).contains(&status) { Ok(()) } else { Err(Error { status, text: format!("HTTP {status}") }) }
+    }
+
+    fn post_items(&self, s: &Session, typ: &str, items: Vec<Value>) -> Result<(), Error> {
+        self.call(Some(json!({ "items": items })), &format!("/data/{typ}"), Some(&s.token)).map(|_| ())
+    }
+
+    /// A new v2 account (as the web page does): returns K_pwk and the session token.
+    fn register(&self, user: &str, password: &str, registration_token: &str) -> Result<(Vec<u8>, String), Error> {
+        let salt = random::<16>();
+        let pwk = password_key(user, password, &salt).map_err(err)?;
+        let master = random::<32>();
+        let enc = seal(&hkdf32(&pwk, "fmd_v2_premaster", user), &[b"fmd_v2_master".as_slice(), &hu(user)].concat(), &master);
+        let r = self.call(
+            Some(json!({
+                "username": user, "salt64": B64.encode(salt), "passwordHash64": B64.encode(hkdf32(&pwk, "fmd_v2_auth", user)),
+                "protoVersion": 2, "encMasterKey64": B64.encode(enc), "registrationToken": registration_token,
+            })),
+            "/account/register",
+            None,
+        )?;
+        Ok((pwk.to_vec(), r["accessToken"].as_str().unwrap_or_default().to_string()))
+    }
+
     fn items(&self, s: &Session, typ: &str) -> Result<Vec<(Vec<u8>, u64, Vec<u8>)>, Error> {
         let r = self.call(None, &format!("/data/{typ}"), Some(&s.token))?;
         Ok(r["items"]
@@ -160,6 +213,98 @@ pub struct QfConfig {
     pub server: String,
     pub user: String,
     pub pwk64: String,
+    #[serde(default)]
+    pub pc: Option<PcAccount>,
+}
+
+/// This pc as a device of the owner: its own machine account, which nobody logs in to by hand
+/// (the owner's register keeps its K_pwk). The `--agent` service answers locate requests for it.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct PcAccount {
+    pub user: String,
+    pub pwk64: String,
+    pub on: bool,  // findable now
+    pub ask: bool, // ask on this pc before sharing its location
+}
+
+/// Make this pc a device of the owner: a new machine account with a random name and password,
+/// plus an entry (type "pc") in the owner's register. Uses the registration token that the web page
+/// keeps in the register settings.
+pub fn add_this_pc(cfg: &QfConfig, name: &str) -> Result<PcAccount, Error> {
+    let c = Client::new(&cfg.server)?;
+    let owner = c.login_pwk(&cfg.user, &B64.decode(&cfg.pwk64).map_err(|e| err(e.to_string()))?)?;
+    let kek = hkdf32(&owner.master, "quitfind_v1_kek_device", &owner.user);
+    let token = c
+        .items(&owner, "device")?
+        .into_iter()
+        .filter_map(|(id, ms, b)| open_item(&kek, "device", &owner.user, &id, ms, &b))
+        .filter_map(|p| serde_json::from_slice::<Value>(&p).ok())
+        .find(|v| v["kind"] == "settings")
+        .and_then(|v| v["registrationToken"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    let user = format!("pc-{}", hex::encode(random::<8>()));
+    let (pwk, token_pc) = c.register(&user, &B64.encode(random::<24>()), &token)?;
+    let ms = now_ms();
+    let entry = json!({"v": 1, "kind": "device", "username": user, "server": "", "pwk64": B64.encode(&pwk), "name": name, "type": "pc", "addedAt": ms});
+    if let Err(e) = c.post_items(&owner, "device", vec![seal_item(&kek, "device", &owner.user, entry.to_string().as_bytes(), ms)]) {
+        let _ = c.delete("/account", &token_pc); // no orphan account without a register entry
+        return Err(e);
+    }
+    Ok(PcAccount { user, pwk64: B64.encode(&pwk), on: true, ask: true })
+}
+
+/// The agent of this pc. Keeps one session and logs in again only after a 401, so polling every
+/// few seconds does not pile up sessions on the server.
+pub struct Agent {
+    c: Client,
+    user: String,
+    pwk: Vec<u8>,
+    s: Option<Session>,
+}
+
+impl Agent {
+    pub fn new(server: &str, acc: &PcAccount) -> Result<Self, Error> {
+        let pwk = B64.decode(&acc.pwk64).map_err(|e| err(e.to_string()))?;
+        Ok(Agent { c: Client::new(server)?, user: acc.user.clone(), pwk, s: None })
+    }
+
+    fn with<T>(&mut self, f: impl Fn(&Client, &Session) -> Result<T, Error>) -> Result<T, Error> {
+        for _ in 0..2 {
+            if self.s.is_none() {
+                self.s = Some(self.c.login_pwk(&self.user, &self.pwk)?);
+            }
+            match f(&self.c, self.s.as_ref().expect("logged in")) {
+                Err(e) if e.status == 401 => self.s = None, // session expired: log in again once
+                r => return r,
+            }
+        }
+        Err(err("the server refused a fresh session"))
+    }
+
+    /// The commands sent to this pc as (sent at ms, text). Each is deleted on the server once read.
+    pub fn take_commands(&mut self) -> Result<Vec<(u64, String)>, Error> {
+        self.with(|c, s| {
+            let kek = hkdf32(&s.master, "fmd_v2_kek_command", &s.user);
+            let mut out = Vec::new();
+            for (id, ms, blob) in c.items(s, "command")? {
+                c.delete(&format!("/data/command/{}", hex::encode(&id)), &s.token)?;
+                if let Some(pt) = open_item(&kek, "command", &s.user, &id, ms, &blob) {
+                    out.push((ms, String::from_utf8_lossy(&pt).trim().to_string()));
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// Report where this pc is; `provider` is "wifi" or "fixed" (the spot set on the map).
+    pub fn send_fix(&mut self, lat: f64, lon: f64, accuracy: f64, provider: &str) -> Result<(), Error> {
+        let ms = now_ms();
+        let body = json!({"provider": provider, "lat": lat, "lon": lon, "accuracy": accuracy, "bat": -1, "date": ms}).to_string();
+        self.with(|c, s| {
+            let kek = hkdf32(&s.master, "fmd_v2_kek_location", &s.user);
+            c.post_items(s, "location", vec![seal_item(&kek, "location", &s.user, body.as_bytes(), ms)])
+        })
+    }
 }
 
 pub struct RemoteFix {
@@ -302,5 +447,42 @@ mod tests {
         assert!(parse_fix(br#"{"lat":95,"lon":4,"date":1}"#).is_none());
         let f = parse_fix(br#"{"lat":52.1,"lon":5.1,"date":1700000000000,"bat":-1,"provider":"ble","seenBy":"qf-phone"}"#).unwrap();
         assert_eq!((f.t, f.bat, f.seen_by.as_deref()), (1_700_000_000, None, Some("qf-phone")));
+    }
+
+    #[test]
+    fn sealed_items_open_and_stay_bound() {
+        let kek = [7u8; 32];
+        let it = seal_item(&kek, "command", "pc-1", b"locate", 1_700_000_000_000);
+        let id = hex::decode(it["clientItemIdHex"].as_str().unwrap()).unwrap();
+        let blob = B64.decode(it["ciphertext64"].as_str().unwrap()).unwrap();
+        assert_eq!(open_item(&kek, "command", "pc-1", &id, 1_700_000_000_000, &blob).as_deref(), Some(b"locate".as_slice()));
+        // another type, user or time must not open: they are bound into the AAD
+        assert!(open_item(&kek, "location", "pc-1", &id, 1_700_000_000_000, &blob).is_none());
+        assert!(open_item(&kek, "command", "pc-2", &id, 1_700_000_000_000, &blob).is_none());
+        assert!(open_item(&kek, "command", "pc-1", &id, 1_700_000_000_001, &blob).is_none());
+    }
+
+    /// Run via tests/desktop_pc.mjs (test server only): this pc becomes a device, the "web" sends
+    /// "locate", the agent reads it once and reports a fix that the owner's sync then shows.
+    #[test]
+    #[ignore]
+    fn pc_agent_against_test_server() {
+        let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
+        let cfg = QfConfig { server: env("QF_TEST_SERVER"), user: env("QF_TEST_OWNER"), pwk64: env("QF_TEST_PWK64"), pc: None };
+        assert!(!cfg.server.contains(":8090") && !cfg.server.contains(":8443"), "never the real server");
+        let pc = add_this_pc(&cfg, "Test-pc").expect("add this pc");
+        println!("QF_PC_USER={}", pc.user); // for clean-up by the Node driver
+        // what the web page does: log in to the device with the register's K_pwk and post a command
+        let c = Client::new(&cfg.server).unwrap();
+        let s = c.login_pwk(&pc.user, &B64.decode(&pc.pwk64).unwrap()).unwrap();
+        let ms = now_ms();
+        c.post_items(&s, "command", vec![seal_item(&hkdf32(&s.master, "fmd_v2_kek_command", &s.user), "command", &s.user, b"locate", ms)]).unwrap();
+        let mut agent = Agent::new(&cfg.server, &pc).unwrap();
+        assert_eq!(agent.take_commands().unwrap(), vec![(ms, "locate".to_string())]);
+        assert!(agent.take_commands().unwrap().is_empty(), "a command is handled once");
+        agent.send_fix(52.09, 5.12, 40.0, "wifi").unwrap();
+        let devs = sync(&cfg.server, &cfg.user, &cfg.pwk64, &mut HashSet::new()).expect("sync");
+        let d = devs.iter().find(|d| d.username == pc.user).expect("pc in the register");
+        assert_eq!((d.name.as_str(), d.kind.as_str(), d.fixes.len(), d.fixes[0].provider.as_str()), ("Test-pc", "pc", 1, "wifi"));
     }
 }

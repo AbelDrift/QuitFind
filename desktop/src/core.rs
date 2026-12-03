@@ -15,6 +15,7 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub enum QfCmd {
     Link { server: String, user: String, password: String },
     Unlink,
+    AddPc { name: String },
 }
 
 pub enum QfMsg {
@@ -22,6 +23,8 @@ pub enum QfMsg {
     LinkFailed(String),
     Synced(Vec<RemoteDevice>),
     Failed(String),
+    PcAdded(fmd::PcAccount),
+    PcFailed(String),
 }
 
 /// QuitFind sync thread: every 60 s all devices of the linked owner account (see fmd.rs).
@@ -47,7 +50,7 @@ fn qf_spawn(mut cfg: Option<QfConfig>, rx: Receiver<QfCmd>, tx: Sender<QfMsg>, w
                 Ok(QfCmd::Link { server, user, password }) => {
                     let msg = match fmd::link(&server, &user, &password) {
                         Ok(pwk64) => {
-                            let c = QfConfig { server, user, pwk64 };
+                            let c = QfConfig { server, user, pwk64, pc: None };
                             cfg = Some(c.clone());
                             refused.clear();
                             owner_refused = false;
@@ -62,6 +65,14 @@ fn qf_spawn(mut cfg: Option<QfConfig>, rx: Receiver<QfCmd>, tx: Sender<QfMsg>, w
                     cfg = None;
                     refused.clear();
                     owner_refused = false;
+                }
+                Ok(QfCmd::AddPc { name }) => {
+                    let msg = match &cfg {
+                        Some(c) => fmd::add_this_pc(c, &name).map(QfMsg::PcAdded).unwrap_or_else(|e| QfMsg::PcFailed(e.text)),
+                        None => QfMsg::PcFailed("not linked".into()),
+                    };
+                    let _ = tx.send(msg);
+                    wake();
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -138,6 +149,33 @@ impl Core {
         self.qf_busy = true;
         self.qf_status = "Logging in, this takes a few seconds…".into();
         let _ = self.qf_tx.send(QfCmd::Link { server, user, password });
+    }
+
+    /// "Make this pc findable": the first time a machine account is made (in the QuitFind thread).
+    pub fn qf_pc_on(&mut self, on: bool) {
+        match self.store.quitfind.as_mut().and_then(|q| q.pc.as_mut()) {
+            Some(pc) => {
+                pc.on = on;
+                self.save();
+                if on {
+                    self.qf_pc_service();
+                }
+            }
+            None if on => {
+                self.qf_busy = true;
+                self.qf_status = crate::agent::tr("Account voor deze pc maken…", "Creating an account for this pc…").into();
+                let name = std::fs::read_to_string("/etc/hostname").map(|h| h.trim().to_string()).unwrap_or_default();
+                let _ = self.qf_tx.send(QfCmd::AddPc { name: if name.is_empty() { "PC".into() } else { name } });
+            }
+            None => {}
+        }
+    }
+
+    fn qf_pc_service(&mut self) {
+        self.qf_status = match crate::agent::install_service() {
+            Ok(()) => crate::agent::tr("Deze pc is vindbaar.", "This pc is findable.").into(),
+            Err(e) => format!("{}: {e}", crate::agent::tr("Achtergronddienst starten lukte niet", "Could not start the background service")),
+        };
     }
 
     pub fn qf_unlink(&mut self) {
@@ -261,6 +299,18 @@ impl Core {
                     self.qf_apply(devs);
                 }
                 QfMsg::Failed(e) => self.qf_status = format!("Sync failed: {e}"),
+                QfMsg::PcAdded(pc) => {
+                    self.qf_busy = false;
+                    if let Some(q) = self.store.quitfind.as_mut() {
+                        q.pc = Some(pc);
+                    }
+                    self.save(); // before the service starts: it reads the settings file
+                    self.qf_pc_service();
+                }
+                QfMsg::PcFailed(e) => {
+                    self.qf_busy = false;
+                    self.qf_status = format!("{}: {e}", crate::agent::tr("Deze pc vindbaar maken lukte niet", "Could not make this pc findable"));
+                }
             }
         }
         while let Ok(msg) = self.bt_rx.try_recv() {
