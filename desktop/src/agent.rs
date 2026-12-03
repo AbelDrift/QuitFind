@@ -57,14 +57,28 @@ pub fn run() -> ! {
                     Some(Ok(cmds)) => {
                         let now = fmd::now_ms();
                         let locate = cmds.iter().any(|(ms, c)| c.starts_with("locate") && now.saturating_sub(*ms) < STALE_MS);
-                        if locate && (!pc.ask || ask()) {
-                            answer(agent.as_mut().map(|(_, a)| a).expect("agent"), store.computer);
+                        if locate {
+                            let allowed = !pc.ask || ask();
+                            eprintln!("locate request: {}", if allowed { "allowed" } else { "denied or not answered" });
+                            if allowed {
+                                answer(agent.as_mut().map(|(_, a)| a).expect("agent"), store.computer);
+                            }
                         }
                         15
                     }
                     // a refused key: never hammer it (7 misses lock the account for 10 minutes)
-                    Some(Err(e)) if matches!(e.status, 403 | 404 | 423) => 3600,
-                    _ => 60,
+                    Some(Err(e)) if matches!(e.status, 403 | 404 | 423) => {
+                        eprintln!("the server refuses this pc's key ({}); trying again in an hour", e.text);
+                        3600
+                    }
+                    Some(Err(e)) => {
+                        eprintln!("reading commands failed: {}", e.text);
+                        60
+                    }
+                    None => {
+                        eprintln!("could not log in to the server; trying again in a minute");
+                        60
+                    }
                 }
             }
         };
@@ -75,12 +89,19 @@ pub fn run() -> ! {
 /// Wifi position first (also right when the pc was moved); otherwise the spot set on the map.
 fn answer(agent: &mut Agent, fixed: Option<(f64, f64)>) {
     let sent = match (plek::via_wifi(), fixed) {
-        (Ok(p), _) => agent.send_fix(p.lat, p.lon, p.accuracy, "wifi").map_err(|e| e.text),
-        (Err(_), Some((lat, lon))) => agent.send_fix(lat, lon, 50.0, "fixed").map_err(|e| e.text),
+        (Ok(p), _) => agent.send_fix(p.lat, p.lon, p.accuracy, "wifi").map(|_| "wifi").map_err(|e| e.text),
+        (Err(e), Some((lat, lon))) => {
+            eprintln!("no wifi position ({e}); using the spot set on the map");
+            agent.send_fix(lat, lon, 50.0, "fixed").map(|_| "fixed").map_err(|e| e.text)
+        }
         (Err(e), None) => Err(e),
     };
-    if let Err(e) = sent {
-        notify(&format!("{}: {e}", tr("De locatie van deze pc kon niet worden gedeeld", "Could not share the location of this pc")));
+    match sent {
+        Ok(how) => eprintln!("location sent ({how})"),
+        Err(e) => {
+            eprintln!("location not sent: {e}");
+            notify(&format!("{}: {e}", tr("De locatie van deze pc kon niet worden gedeeld", "Could not share the location of this pc")));
+        }
     }
 }
 
