@@ -49,7 +49,7 @@ fn qf_spawn(mut cfg: Option<QfConfig>, rx: Receiver<QfCmd>, tx: Sender<QfMsg>, w
             match rx.recv_timeout(Duration::from_secs(60)) {
                 Ok(QfCmd::Link { server, user, password }) => {
                     let msg = match fmd::link(&server, &user, &password) {
-                        Ok(pwk64) => {
+                        Ok((user, pwk64)) => {
                             let c = QfConfig { server, user, pwk64, pc: None };
                             cfg = Some(c.clone());
                             refused.clear();

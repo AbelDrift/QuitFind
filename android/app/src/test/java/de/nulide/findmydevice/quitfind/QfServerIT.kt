@@ -20,6 +20,9 @@ class QfServerIT {
         val created = mutableListOf<QfSession>()
         try {
             val (owner, _) = api.register("qf-owner-${rnd()}", "eigenaar-${rnd()}", token!!).also { created += it.first }
+            // the owner name typed in capitals opens the existing lowercase account ("Quit" -> quit)
+            Assert.assertEquals(owner.username, QfAuth.preferLowercase(api, owner.username.uppercase()))
+            Assert.assertEquals("QF-NOBODY", QfAuth.preferLowercase(api, "QF-NOBODY"))
             val (phone, phonePwk) = api.register("qf-phone-${rnd()}", "telefoon-${rnd()}", token).also { created += it.first }
 
             // the phone uploads a location; the owner registers the phone

@@ -20,6 +20,20 @@ import { useStore } from '@/lib/store';
 const SLOW_LOGIN_THRESHOLD_MS = 10_000;
 const SLOW_LOGIN_TOAST_DURATION_MS = 30_000;
 
+// QuitFind: "Quit" opens `quit` when that account exists (QuitSuite IDs are lowercase and the server
+// is case-sensitive). An unknown account is no failed login, so this check never counts towards the lockout.
+const preferLowercase = async (typed: string) => {
+  const lower = typed.toLowerCase();
+  if (lower === typed) return typed;
+  try {
+    const [salt64] = await new ApiV2Service().getSalt(lower);
+    return salt64 ? lower : typed;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return typed;
+    throw error;
+  }
+};
+
 export const LoginForm = () => {
   const { t } = useTranslation(['login', 'errors']);
 
@@ -70,7 +84,8 @@ export const LoginForm = () => {
     setLoading(true);
 
     try {
-      const [salt64, protoVersion] = await new ApiV2Service().getSalt(fmdId);
+      const id = await preferLowercase(fmdId);
+      const [salt64, protoVersion] = await new ApiV2Service().getSalt(id);
       await useStore.setState({ protoVersion: protoVersion });
 
       if (!salt64) {
@@ -90,18 +105,18 @@ export const LoginForm = () => {
       if (window.Worker) {
         // We need to launch the hashing in a background thread.
         // Otherwise, the timeout won't run, since the UI thread is blocked by the hashing.
-        passwordHash = await hashPasswordInWorker(protoVersion, fmdId, password, salt64);
+        passwordHash = await hashPasswordInWorker(protoVersion, id, password, salt64);
       } else {
         // Browser does not support Web Workers
         toast.warning(
           'Web Workers are not supported by this browser. Hashing password on main thread.'
         );
-        passwordHash = await hashPasswordForLogin(protoVersion, fmdId, password, salt64);
+        passwordHash = await hashPasswordForLogin(protoVersion, id, password, salt64);
       }
 
       clearTimeout(timeOut);
 
-      await apiService().login(fmdId, password, passwordHash, rememberMe);
+      await apiService().login(id, password, passwordHash, rememberMe);
     } catch (error) {
       if (error instanceof ApiError && error.status == 404) {
         toast.error(t('errors:account_not_found'));

@@ -87,6 +87,8 @@ fn answer(agent: &mut Agent, fixed: Option<(f64, f64)>) {
 /// Install and start the user service (once; it idles while this pc is not findable).
 pub fn install_service() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // after a rebuild the running binary reads as "<path> (deleted)"; the service needs the new file
+    let exe = exe.to_string_lossy().trim_end_matches(" (deleted)").to_string();
     let dir = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
@@ -95,7 +97,7 @@ pub fn install_service() -> Result<(), String> {
     let unit = format!(
         "[Unit]\nDescription=QuitFind: this pc as a findable device (asks before sharing)\nAfter=network-online.target\n\n\
          [Service]\nExecStart=\"{}\" --agent\nRestart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n",
-        exe.display()
+        exe
     );
     std::fs::write(dir.join(UNIT), unit).map_err(|e| e.to_string())?;
     let ok = |args: &[&str]| Command::new("systemctl").arg("--user").args(args).status().is_ok_and(|s| s.success());

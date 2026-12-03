@@ -107,7 +107,8 @@ class QfMapViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val (session, pwk) = withContext(Dispatchers.IO) {
-                    QfAuth.loginWithPassword(QfApi(server), username.trim(), password)
+                    val api = QfApi(server)
+                    QfAuth.loginWithPassword(api, QfAuth.preferLowercase(api, username.trim()), password)
                 }
                 store.set(QfOwnerStore.Owner(server.trim(), session.username, QfApi.b64(pwk)))
                 mutex.withLock { owner = session; sessions.clear(); refused.clear() }

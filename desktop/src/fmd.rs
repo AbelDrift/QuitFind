@@ -193,10 +193,14 @@ impl Client {
     }
 }
 
-/// Verify the owner account once with its password (one Argon2 run) and return K_pwk as base64,
-/// so later syncs never need the password again.
-pub fn link(server: &str, user: &str, password: &str) -> Result<String, Error> {
+/// Verify the owner account once with its password (one Argon2 run) and return its name and K_pwk
+/// as base64, so later syncs never need the password again. Typing "Quit" opens `quit` when that
+/// account exists: QuitSuite IDs are lowercase and the server is case-sensitive.
+pub fn link(server: &str, user: &str, password: &str) -> Result<(String, String), Error> {
     let c = Client::new(server)?;
+    let lower = user.to_lowercase();
+    let name = if lower != user && account_exists(&c, &lower)? { lower } else { user.to_string() };
+    let user = name.as_str();
     let r = c.call(None, &format!("/account/{user}/salt"), None)?;
     if r["protoVersion"].as_i64() != Some(2) {
         return Err(err("this account uses protocol v1; migrate it with the FMD app first"));
@@ -204,7 +208,16 @@ pub fn link(server: &str, user: &str, password: &str) -> Result<String, Error> {
     let salt = B64.decode(r["salt64"].as_str().unwrap_or_default()).map_err(|e| err(e.to_string()))?;
     let pwk = password_key(user, password, &salt).map_err(err)?;
     c.login_pwk(user, &pwk)?;
-    Ok(B64.encode(pwk))
+    Ok((name, B64.encode(pwk)))
+}
+
+/// A 404 on the salt means the account does not exist; it never counts towards the login lockout.
+fn account_exists(c: &Client, user: &str) -> Result<bool, Error> {
+    match c.call(None, &format!("/account/{user}/salt"), None) {
+        Ok(_) => Ok(true),
+        Err(e) if e.status == 404 => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// The linked owner account (stored with the other settings, file mode 0600).
@@ -470,6 +483,9 @@ mod tests {
         let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
         let cfg = QfConfig { server: env("QF_TEST_SERVER"), user: env("QF_TEST_OWNER"), pwk64: env("QF_TEST_PWK64"), pc: None };
         assert!(!cfg.server.contains(":8090") && !cfg.server.contains(":8443"), "never the real server");
+        // the owner name typed in capitals opens the existing lowercase account ("Quit" -> quit)
+        let (name, pwk64) = link(&cfg.server, &cfg.user.to_uppercase(), &env("QF_TEST_OWNER_PW")).expect("link in capitals");
+        assert_eq!((name.as_str(), pwk64.as_str()), (cfg.user.as_str(), cfg.pwk64.as_str()));
         let pc = add_this_pc(&cfg, "Test-pc").expect("add this pc");
         println!("QF_PC_USER={}", pc.user); // for clean-up by the Node driver
         // what the web page does: log in to the device with the register's K_pwk and post a command

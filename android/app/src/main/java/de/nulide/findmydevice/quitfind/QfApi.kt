@@ -106,6 +106,14 @@ object QfAuth {
         return loginWithPwk(api, username, h.passwordKey) to h.passwordKey
     }
 
+    /** "Quit" opens `quit` when that account exists: QuitSuite IDs are lowercase, the server is
+     *  case-sensitive. A 404 on the salt never counts towards the login lockout. */
+    fun preferLowercase(api: QfApi, typed: String): String {
+        val lower = typed.lowercase()
+        if (lower == typed) return typed
+        return try { api.salt(lower); lower } catch (e: QfApi.HttpError) { if (e.status == 404) typed else throw e }
+    }
+
     fun loginWithPwk(api: QfApi, username: String, pwk: ByteArray): QfSession {
         val (token, enc) = api.login(username, QfCrypto.authKey(username, pwk))
         val keys = LongTermKeys.decryptMasterKey(username, QfCrypto.preMasterKey(username, pwk), enc)
