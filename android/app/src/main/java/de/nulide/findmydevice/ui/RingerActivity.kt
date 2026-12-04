@@ -16,7 +16,7 @@ import de.nulide.findmydevice.commands.RING_DURATION_MAX_SECS
 import de.nulide.findmydevice.data.Settings
 import de.nulide.findmydevice.data.SettingsRepository
 import de.nulide.findmydevice.utils.RingerUtils
-import kotlinx.coroutines.Dispatchers
+import de.nulide.findmydevice.utils.log
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -65,7 +65,8 @@ class RingerActivity : FmdActivity() {
             durationSec = RING_DURATION_MAX_SECS
         }
 
-        lifecycleScope.launch(Dispatchers.Default) {
+        // Same (main) thread as onDestroy(), so play() can never race ringtone.stop() and hit a released MediaPlayer.
+        lifecycleScope.launch {
             startRinging(durationSec)
         }
     }
@@ -79,7 +80,13 @@ class RingerActivity : FmdActivity() {
 
     private suspend fun startRinging(durationSec: Int) {
         raiseVolume()
-        ringtone?.play()
+        try {
+            ringtone?.play()
+        } catch (e: RuntimeException) {
+            log().e("RingerActivity", "Ringtone.play() failed, retrying with the default alarm tone: $e")
+            ringtone = RingerUtils.getRingtone(this, RingerUtils.getDefaultRingtoneAsString())
+            ringtone?.play()
+        }
 
         delay(durationSec * 1000L)
 

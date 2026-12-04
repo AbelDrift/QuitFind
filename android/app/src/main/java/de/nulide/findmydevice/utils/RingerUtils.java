@@ -11,10 +11,10 @@ public class RingerUtils {
 
     public static Ringtone getRingtone(Context context, String ringtone) {
         Ringtone r = RingtoneManager.getRingtone(context, Uri.parse(ringtone));
+        // No FLAG_AUDIBILITY_ENFORCED: it outranks USAGE_ALARM and plays at ring volume (ENFORCED_AUDIBLE), not the maxed alarm stream.
         AudioAttributes aa = new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_UNKNOWN)
-                .setFlags(AudioAttributes.FLAG_AUDIBILITY_ENFORCED)
                 .build();
         r.setAudioAttributes(aa);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
