@@ -1,25 +1,30 @@
-# QuitFind Google-brug A: SJABLOON, nog niet gedraaid met een echt Google-account. Lees eerst LEESMIJ.md.
-# Niet automatisch starten; geheimen staan buiten git in ./geheim/ (zie .gitignore).
+# QuitFind Google-brug A. Lees eerst LEESMIJ.md. Niet automatisch starten; geheimen staan buiten git in
+# ./geheim/ en ./.env (zie .gitignore).
 services:
-  gfmt: # de Google-brug zelf (derde partij, GPL-3.0)
-    image: ghcr.io/p6g9yhk6/googlefindmytools:latest # VASTPINNEN op @sha256:… na nalezen (stap 4)
+  gfmt: # de Google-brug zelf (derde partij, GPL-3.0); code van commit 159f4a8 (2 dec 2026) nagelezen
+    image: ghcr.io/p6g9yhk6/googlefindmytools@sha256:6051fa44df90af401d62486124d1ad1a54eb27776fdfbfa55fe31204d999d6bf
     restart: unless-stopped
     ports: ["127.0.0.1:4321:4321"] # web-UI alleen op deze pc, nooit via Tailscale
     env_file: ./geheim/gfmt.env
-    volumes: ["./gfmt-data:/data"] # controleer het datapad in de README van het project
+    volumes: ["./gfmt-data:/data"]
     shm_size: 1gb # Chrome tijdens de eenmalige login
+    tmpfs: ["/run/gfmt-browser:rw,exec,nosuid,size=1g"] # daar zet de brug die Chrome neer (moet uitvoerbaar zijn)
+    mem_limit: 2g
+    memswap_limit: 2g
     networks: [brug]
 
-  qf-ingest: # QuitFind-adapter (deze repo)
+  qf-ingest: # QuitFind-adapter (deze repo), in het netwerk van de pc: de server luistert op 127.0.0.1
     image: node:24-alpine
     command: ["node", "/qf/bridge/google/ingest.mjs"]
     restart: unless-stopped
+    network_mode: host
+    user: "1000:1000" # eigenaar van ./geheim (alleen voor die gebruiker leesbaar)
     environment:
-      QF_SERVER: http://quitfind:8080 # de QuitFind-server; zet hem in hetzelfde netwerk (of pas aan)
-      QF_OWNER: jouw-eigenaar-account
+      QF_SERVER: http://127.0.0.1:8090
+      QF_OWNER: ${QF_OWNER:?zet QF_OWNER=<eigenaar-account> in .env}
       QF_OWNER_PWK64_FILE: /geheim/eigenaar-pwk64
       QF_INGEST_KEY_FILE: /geheim/adapter-sleutel
-      QF_LISTEN: 0.0.0.0:5055 # alleen binnen het netwerk "brug"; geen poort naar buiten
+      QF_LISTEN: 172.31.250.1:5055 # alleen het adres van netwerk "brug": de Google-brug kan erbij, het LAN niet
     volumes:
       - ../../lib:/qf/lib:ro
       - ./ingest.mjs:/qf/bridge/google/ingest.mjs:ro
@@ -27,7 +32,9 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges]
-    networks: [brug]
+    depends_on: [gfmt] # zo bestaat netwerk "brug" (172.31.250.1) al
 
 networks:
-  brug: {}
+  brug:
+    ipam:
+      config: [{ subnet: 172.31.250.0/24, gateway: 172.31.250.1 }]
