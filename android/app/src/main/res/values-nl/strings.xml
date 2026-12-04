@@ -374,6 +374,7 @@
     <string name="qf_this_phone_new">Nieuw apparaat-account</string>
     <string name="qf_this_phone_busy">Bezig met overnemen…</string>
     <string name="qf_this_phone_active">Deze telefoon is vindbaar als %1$s.</string>
+    <string name="qf_owner_not_device">Dit is je eigenaar-account, geen apparaat. Maak deze telefoon vindbaar op het tabblad Kaart („Dit is …”).</string>
     <string name="qf_scan_tags">Mijn tags zoeken met deze telefoon</string>
     <string name="qf_scan_hint">Elke 15 minuten 10 seconden Bluetooth. Op de achtergrond werkt dit alleen met locatietoegang \'Altijd toestaan\'.</string>
 </resources>

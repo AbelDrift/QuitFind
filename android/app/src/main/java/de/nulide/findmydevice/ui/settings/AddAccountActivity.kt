@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import de.nulide.findmydevice.BuildConfig
 import de.nulide.findmydevice.R
+import de.nulide.findmydevice.quitfind.QfOwnerStore
 import de.nulide.findmydevice.data.RegistrationTokenRepository
 import de.nulide.findmydevice.data.Settings
 import de.nulide.findmydevice.data.SettingsRepository
@@ -152,7 +153,7 @@ class AddAccountActivity : FmdActivity(), TextWatcher {
                 showLoadingIndicator(context)
 
                 val username = usernameInput.text.toString()
-                val password = passwordInput.text.toString()
+                val password = passwordInput.text.toString() // geheimen-check: ok (invoerveld)
                 val registrationToken = registrationTokenInput.text.toString()
 
                 cacheRegistrationToken(registrationToken)
@@ -201,7 +202,15 @@ class AddAccountActivity : FmdActivity(), TextWatcher {
                 showLoadingIndicator(context)
 
                 val id = idInput.text.toString()
-                val password = passwordInput.text.toString()
+                val password = passwordInput.text.toString() // geheimen-check: ok (invoerveld)
+
+                // QuitFind: the owner account is never a device; the map tab's "This is …" takes over the phone's own account
+                val owner = QfOwnerStore(context).get()?.username
+                if (owner != null && id.trim().equals(owner, ignoreCase = true)) {
+                    Toast.makeText(context, R.string.qf_owner_not_device, Toast.LENGTH_LONG).show()
+                    loadingDialog?.cancel()
+                    return@setPositiveButton
+                }
 
                 if (id.isNotEmpty() && password.isNotEmpty()) {
                     lifecycleScope.launch(Dispatchers.IO) {
