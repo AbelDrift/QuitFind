@@ -110,6 +110,8 @@ class LocateCommand(context: Context) : Command(context) {
 
         if (args.contains("all") || !chosen) {
             providers.add(GpsLocationProvider(context, transport, FUSED_PROVIDER, accuracy))
+            // QuitFind: "all" includes GPS; without Google services "fused" alone can be a coarse ~10 km fix
+            providers.add(GpsLocationProvider(context, transport, GPS_PROVIDER, accuracy))
             providers.add(CellLocationProvider(context, transport))
         }
 
