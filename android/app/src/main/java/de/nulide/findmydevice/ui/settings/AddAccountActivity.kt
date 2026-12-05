@@ -206,7 +206,7 @@ class AddAccountActivity : FmdActivity(), TextWatcher {
 
                 // QuitFind: the owner account is never a device; the map tab's "This is …" takes over the phone's own account
                 val owner = QfOwnerStore(context).get()?.username
-                if (owner != null && id.trim().equals(owner, ignoreCase = true)) {
+                if (owner != null && id.trim() == owner) {
                     Toast.makeText(context, R.string.qf_owner_not_device, Toast.LENGTH_LONG).show()
                     loadingDialog?.cancel()
                     return@setPositiveButton

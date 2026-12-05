@@ -10,8 +10,11 @@ import de.nulide.findmydevice.net.FmdServerApiV2RepoSpec
 import de.nulide.findmydevice.net.FmdServerApiV2Repository
 import de.nulide.findmydevice.services.ServerConnectivityCheckService
 import de.nulide.findmydevice.services.ServerLocationUploadService
+import de.nulide.findmydevice.services.isRegisteredWithUnifiedPush
 import de.nulide.findmydevice.utils.encodeBase64
 import java.security.SecureRandom
+import org.unifiedpush.android.connector.INSTANCE_DEFAULT
+import org.unifiedpush.android.connector.UnifiedPush
 
 /**
  * QuitFind: let the FMD part of this app use a device account from the owner's register, without
@@ -41,6 +44,9 @@ object QfThisPhone {
         // the same as FMD's own add-account screen after a successful login
         ServerLocationUploadService.scheduleRecurring(context)
         ServerConnectivityCheckService.scheduleJob(context)
+        // the new account needs this phone's push address: renewing makes the distributor send it again and
+        // onNewEndpoint posts it for the account set above (FMD itself renews only on app start)
+        if (isRegisteredWithUnifiedPush(context)) UnifiedPush.register(context, INSTANCE_DEFAULT, null, null)
     }
 
     /**
