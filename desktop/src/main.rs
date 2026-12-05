@@ -682,32 +682,49 @@ impl App {
                 }
                 let mut hit = None;
                 let pointer = response.interact_pointer_pos().or(response.hover_pos());
-                for d in devices {
-                    // left off the map, unless it is the one picked in the list
-                    if hidden.contains(&d.id) && Some(&d.id) != selected.as_ref() {
-                        continue;
+                // markers on (almost) the same spot stand side by side with a line to their real spot; their names
+                // would pile up there, so a group shows a name only on hover or for the one picked in the list
+                let shown: Vec<_> = devices
+                    .iter()
+                    .filter(|d| !hidden.contains(&d.id) || Some(&d.id) == selected.as_ref())
+                    .filter_map(|d| d.last.as_ref().map(|f| (d, f, at(f.lat, f.lon))))
+                    .collect();
+                let mut groups: Vec<(egui::Pos2, Vec<usize>)> = Vec::new();
+                for (i, s) in shown.iter().enumerate() {
+                    match groups.iter_mut().find(|(a, _)| a.distance(s.2) < 30.0) {
+                        Some((_, g)) => g.push(i),
+                        None => groups.push((s.2, vec![i])),
                     }
-                    let Some(f) = &d.last else { continue };
-                    let c = at(f.lat, f.lon);
-                    let acc = f.acc * proj.scale_pixel_per_meter(lat_lon(f.lat, f.lon));
-                    let col = if d.lost { LOST } else { d.kind.color() };
-                    if acc > 20.0 {
-                        p.circle(c, acc, col.gamma_multiply(0.12), Stroke::new(1.0, col.gamma_multiply(0.5)));
-                    }
-                    let big = Some(&d.id) == selected.as_ref();
-                    let r = if big { 20.0 } else { 16.0 };
-                    let tip = c - vec2(0.0, r + 8.0);
-                    p.add(egui::Shape::convex_polygon(
-                        vec![c, tip + vec2(-r * 0.6, r * 0.6), tip + vec2(r * 0.6, r * 0.6)],
-                        col,
-                        Stroke::NONE,
-                    ));
-                    p.circle(tip, r, col, Stroke::new(if big { 3.0 } else { 2.0 }, Color32::WHITE));
-                    p.text(tip, Align2::CENTER_CENTER, d.kind.icon(), FontId::proportional(r), Color32::WHITE);
-                    let label = p.text(c + vec2(0.0, 4.0), Align2::CENTER_TOP, &d.name, FontId::proportional(13.0), Color32::BLACK);
-                    let _ = label;
-                    if pointer.is_some_and(|q| q.distance(tip) < r + 2.0) {
-                        hit = Some(d.id.clone());
+                }
+                for (_, g) in &groups {
+                    for (k, &i) in g.iter().enumerate() {
+                        let (d, f, spot) = shown[i];
+                        let c = spot + vec2((k as f32 - (g.len() - 1) as f32 / 2.0) * 38.0, 0.0);
+                        let acc = f.acc * proj.scale_pixel_per_meter(lat_lon(f.lat, f.lon));
+                        let col = if d.lost { LOST } else { d.kind.color() };
+                        if acc > 20.0 {
+                            p.circle(spot, acc, col.gamma_multiply(0.12), Stroke::new(1.0, col.gamma_multiply(0.5)));
+                        }
+                        if c != spot {
+                            p.line_segment([spot, c], Stroke::new(1.5, col));
+                        }
+                        let big = Some(&d.id) == selected.as_ref();
+                        let r = if big { 20.0 } else { 16.0 };
+                        let tip = c - vec2(0.0, r + 8.0);
+                        p.add(egui::Shape::convex_polygon(
+                            vec![c, tip + vec2(-r * 0.6, r * 0.6), tip + vec2(r * 0.6, r * 0.6)],
+                            col,
+                            Stroke::NONE,
+                        ));
+                        p.circle(tip, r, col, Stroke::new(if big { 3.0 } else { 2.0 }, Color32::WHITE));
+                        p.text(tip, Align2::CENTER_CENTER, d.kind.icon(), FontId::proportional(r), Color32::WHITE);
+                        let hover = pointer.is_some_and(|q| q.distance(tip) < r + 2.0);
+                        if g.len() == 1 || big || hover {
+                            p.text(c + vec2(0.0, 4.0), Align2::CENTER_TOP, &d.name, FontId::proportional(13.0), Color32::BLACK);
+                        }
+                        if hover {
+                            hit = Some(d.id.clone());
+                        }
                     }
                 }
                 if response.clicked() {
