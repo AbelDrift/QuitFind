@@ -674,14 +674,6 @@ impl App {
                     let pts: Vec<_> = sel.history.iter().map(|f| at(f.lat, f.lon)).collect();
                     p.add(egui::Shape::line(pts, Stroke::new(3.0, ACCENT.gamma_multiply(0.6))));
                 }
-                if let Some((la, lo)) = computer {
-                    let c = at(la, lo);
-                    p.circle_filled(c, 11.0, Color32::WHITE);
-                    p.circle_filled(c, 8.0, ACCENT);
-                    p.text(c + vec2(14.0, 0.0), Align2::LEFT_CENTER, "This computer", FontId::proportional(12.0), Color32::BLACK);
-                }
-                let mut hit = None;
-                let pointer = response.interact_pointer_pos().or(response.hover_pos());
                 // markers on (almost) the same spot stand side by side with a line to their real spot; their names
                 // would pile up there, so a group shows a name only on hover or for the one picked in the list
                 let shown: Vec<_> = devices
@@ -689,6 +681,17 @@ impl App {
                     .filter(|d| !hidden.contains(&d.id) || Some(&d.id) == selected.as_ref())
                     .filter_map(|d| d.last.as_ref().map(|f| (d, f, at(f.lat, f.lon))))
                     .collect();
+                if let Some((la, lo)) = computer {
+                    let c = at(la, lo);
+                    p.circle_filled(c, 11.0, Color32::WHITE);
+                    p.circle_filled(c, 8.0, ACCENT);
+                    // with devices on this spot the name would run over their row; the card explains the blue dot
+                    if !shown.iter().any(|d| d.2.distance(c) < 30.0) {
+                        p.text(c + vec2(14.0, 0.0), Align2::LEFT_CENTER, "This computer", FontId::proportional(12.0), Color32::BLACK);
+                    }
+                }
+                let mut hit = None;
+                let pointer = response.interact_pointer_pos().or(response.hover_pos());
                 let mut groups: Vec<(egui::Pos2, Vec<usize>)> = Vec::new();
                 for (i, s) in shown.iter().enumerate() {
                     match groups.iter_mut().find(|(a, _)| a.distance(s.2) < 30.0) {
