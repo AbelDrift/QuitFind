@@ -128,6 +128,8 @@ struct Store {
     key: String,
     #[serde(default)]
     quitfind: Option<fmd::QfConfig>,
+    #[serde(default)]
+    hidden: Vec<String>, // ids left off the map; "computer" is the This computer spot
 }
 
 fn now() -> u64 {
@@ -287,30 +289,42 @@ impl App {
                 });
             });
         }
-        let mut open = None;
+        let (mut open, mut toggle) = (None, None);
         for d in &self.core.store.devices {
             let (status, live) = self.core.status_line(d);
-            let r = click_card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    badge(ui, d.kind, d.lost, 40.0);
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&d.name).strong().size(16.0));
-                            if d.lost {
-                                ui.label(RichText::new("LOST").color(LOST).strong().size(11.0));
+            let hidden = &self.core.store.hidden;
+            let r = ui.horizontal(|ui| {
+                let mut shown = !hidden.contains(&d.id);
+                if ui.checkbox(&mut shown, "").on_hover_text(agent::tr("Op de kaart tonen", "Show on map")).changed() {
+                    toggle = Some(d.id.clone());
+                }
+                ui.vertical(|ui| click_card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        badge(ui, d.kind, d.lost, 40.0);
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&d.name).strong().size(16.0));
+                                if d.lost {
+                                    ui.label(RichText::new("LOST").color(LOST).strong().size(11.0));
+                                }
+                            });
+                            let col = if live { Color32::from_rgb(30, 142, 62) } else { GREY };
+                            ui.label(RichText::new(status).color(col).size(13.0));
+                            if let Some(b) = d.battery {
+                                ui.label(RichText::new(format!("🔋 {b}%")).color(GREY).size(12.0));
                             }
                         });
-                        let col = if live { Color32::from_rgb(30, 142, 62) } else { GREY };
-                        ui.label(RichText::new(status).color(col).size(13.0));
-                        if let Some(b) = d.battery {
-                            ui.label(RichText::new(format!("🔋 {b}%")).color(GREY).size(12.0));
-                        }
                     });
-                });
-            });
+                }))
+                .inner
+            })
+            .inner;
             if r.clicked() {
                 open = Some(d.id.clone());
             }
+        }
+        if let Some(id) = toggle {
+            self.toggle_on_map(id);
         }
         if let Some(id) = open {
             self.open(&id);
@@ -328,6 +342,16 @@ impl App {
                 let _ = self.map.set_zoom(16.0);
             }
         }
+    }
+
+    /// Leave a device (or "computer", the This computer spot) off the map, or put it back.
+    fn toggle_on_map(&mut self, id: String) {
+        let h = &mut self.core.store.hidden;
+        match h.iter().position(|x| *x == id) {
+            Some(i) => drop(h.remove(i)),
+            None => h.push(id),
+        }
+        self.core.dirty = true;
     }
 
     fn computer_card(&mut self, ui: &mut egui::Ui) {
@@ -355,6 +379,10 @@ impl App {
                 if let Some((la, lo)) = self.core.store.computer {
                     if ui.button("Show").clicked() {
                         self.map.center_at(lat_lon(la, lo));
+                    }
+                    let mut shown = !self.core.store.hidden.iter().any(|h| h == "computer");
+                    if ui.checkbox(&mut shown, agent::tr("Op de kaart", "On map")).changed() {
+                        self.toggle_on_map("computer".into());
                     }
                 }
             });
@@ -633,7 +661,8 @@ impl App {
     fn map_view(&mut self, ui: &mut egui::Ui) {
         let home = self.core.store.computer.map(|(a, o)| lat_lon(a, o)).unwrap_or(lat_lon(52.13, 5.29));
         let devices = &self.core.store.devices;
-        let computer = self.core.store.computer;
+        let hidden = &self.core.store.hidden;
+        let computer = self.core.store.computer.filter(|_| !hidden.iter().any(|h| h == "computer"));
         let selected = self.selected.clone();
         let placing = self.placing;
         let rect = ui.available_rect_before_wrap();
@@ -654,6 +683,10 @@ impl App {
                 let mut hit = None;
                 let pointer = response.interact_pointer_pos().or(response.hover_pos());
                 for d in devices {
+                    // left off the map, unless it is the one picked in the list
+                    if hidden.contains(&d.id) && Some(&d.id) != selected.as_ref() {
+                        continue;
+                    }
                     let Some(f) = &d.last else { continue };
                     let c = at(f.lat, f.lon);
                     let acc = f.acc * proj.scale_pixel_per_meter(lat_lon(f.lat, f.lon));
