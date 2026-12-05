@@ -335,7 +335,11 @@ impl App {
             ui.horizontal(|ui| {
                 badge(ui, Kind::Computer, false, 32.0);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("This computer").strong());
+                    // the same pc as in the device list (e.g. "Debian"), so this card does not read as another computer
+                    let listed = self.core.store.quitfind.as_ref().and_then(|q| q.pc.as_ref())
+                        .and_then(|pc| self.core.store.devices.iter().find(|d| d.id == format!("qf:{}", pc.user)));
+                    let title = listed.map_or("This computer".into(), |d| format!("This computer ({})", d.name));
+                    ui.label(RichText::new(title).strong());
                     let text = match self.core.store.computer {
                         Some((la, lo)) => format!("Placed at {la:.5}, {lo:.5}"),
                         None => "Location not set. Bluetooth finds are placed here.".into(),
