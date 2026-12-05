@@ -109,7 +109,7 @@ private fun ThisPhone(phone: QfMapViewModel.Phone, devices: List<QfDevice>, onUs
                 CircularProgressIndicator(Modifier.padding(end = 8.dp))
                 Text(stringResource(R.string.qf_this_phone_busy))
             }
-            phone.account == null -> {
+            else -> { // not set up, or logged in to an account outside the register (e.g. the owner's, by hand)
                 Text(stringResource(R.string.qf_this_phone_title), style = MaterialTheme.typography.titleMedium)
                 Text(stringResource(R.string.qf_this_phone_explain), style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
